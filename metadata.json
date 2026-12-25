@@ -1,0 +1,6 @@
+{
+  "name": "Kvali OSINT",
+  "description": "Online OSINT intelligence platform for username hunting, domain reconnaissance, hashtag and social profile search, entity relationship graphs, and synthetic research persona generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
