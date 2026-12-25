@@ -159,11 +159,6 @@ export function AuthScreen({
                 ? 'ანალიტიკოსის რეგისტრაცია'
                 : 'Create analyst account'}
             </h1>
-            <p className="text-xs text-slate-400">
-              {ka
-                ? 'პაროლები ინახება მხოლოდ SHA-256 ჰეშირებული სახით (Web Crypto).'
-                : 'Passwords are salted and hashed with Web Crypto SHA-256 locally.'}
-            </p>
           </div>
 
           {/* Mode Tabs */}
@@ -267,20 +262,6 @@ export function AuthScreen({
                   ? 'შესვლა'
                   : 'Sign In'}
               </button>
-
-              <p className="text-[11px] text-center text-slate-500 leading-relaxed pt-1">
-                {ka ? (
-                  <>
-                    საწყისი ადმინისტრატორი: <span className="font-mono text-slate-400">admin@osintel.ge</span>
-                    {' · '}პირველ შესვლაზე მოითხოვს პაროლის შეცვლას.
-                  </>
-                ) : (
-                  <>
-                    Default admin account: <span className="font-mono text-slate-400">admin@osintel.ge</span>
-                    {' · '}Temporary password change is enforced on first login.
-                  </>
-                )}
-              </p>
             </form>
           ) : (
             <form onSubmit={handleRegisterSubmit} className="space-y-4">
