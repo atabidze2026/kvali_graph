@@ -1,13 +1,38 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, Eye, EyeOff, AlertTriangle, Lock, Mail, User } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, AlertTriangle, Loader2, Lock, Mail, User } from 'lucide-react';
 import type { Language } from '../../types/graph';
 import {
   authenticateUser,
+  authenticateWithGoogleProfile,
   registerAnalystAccount,
   type SafeUserView,
 } from '../../utils/authStore';
+import { signInWithGooglePopup } from '../../utils/googleAuth';
 import { BrandLogo } from '../BrandLogo';
 import { NetworkBackdrop } from './NetworkBackdrop';
+
+function GoogleLogoIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.15-4.05 1.15-3.12 0-5.77-2.11-6.72-4.96H1.29v3.11A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.61H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l3.99-3.11Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l3.99 3.11C6.23 6.87 8.88 4.76 12 4.76Z"
+      />
+    </svg>
+  );
+}
 
 interface AuthScreenProps {
   lang: Language;
@@ -38,6 +63,7 @@ export function AuthScreen({
   const [showRegPwd, setShowRegPwd] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function handleLoginSubmit(e: FormEvent) {
@@ -103,6 +129,64 @@ export function AuthScreen({
       onAuthenticated(res.user);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setErrorMsg(null);
+    setGoogleSubmitting(true);
+    try {
+      const res = await signInWithGooglePopup();
+      if (!res.ok) {
+        if (res.code === 'POPUP_CLOSED') {
+          return;
+        }
+        if (res.code === 'NOT_CONFIGURED') {
+          setErrorMsg(
+            ka
+              ? 'Google ავტორიზაცია ჯერ არ არის კონფიგურირებული: დაამატეთ VITE_GOOGLE_CLIENT_ID გარემოს ცვლადებში (Vercel → Settings → Environment Variables).'
+              : 'Google sign-in is not configured yet: add VITE_GOOGLE_CLIENT_ID in environment variables (Vercel → Settings → Environment Variables).'
+          );
+        } else if (res.code === 'ACCESS_DENIED') {
+          setErrorMsg(
+            ka
+              ? 'Google-ით შესვლა უარყოფილია.'
+              : 'Google sign-in permission was denied.'
+          );
+        } else if (res.code === 'EMAIL_NOT_VERIFIED') {
+          setErrorMsg(
+            ka
+              ? 'Google-ის ელფოსტა არ არის დადასტურებული.'
+              : 'Your Google email address is not verified.'
+          );
+        } else if (res.code === 'SCRIPT_LOAD_FAILED') {
+          setErrorMsg(
+            ka
+              ? 'Google-ის ავტორიზაციის სერვისი ვერ ჩაიტვირთა. შეამოწმეთ ინტერნეტი ან ad-blocker.'
+              : 'Could not load Google sign-in service. Check your connection or ad-blocker.'
+          );
+        } else {
+          setErrorMsg(
+            ka
+              ? 'Google-ით ავტორიზაცია ვერ მოხერხდა. სცადეთ თავიდან.'
+              : 'Google sign-in failed. Please try again.'
+          );
+        }
+        return;
+      }
+
+      const authRes = await authenticateWithGoogleProfile(res.profile);
+      if (!authRes.ok) {
+        setErrorMsg(
+          ka
+            ? 'Google-ის ელფოსტის დადასტურება ვერ მოხერხდა.'
+            : 'Could not verify Google email account.'
+        );
+        return;
+      }
+      onAuthenticated(authRes.user);
+    } finally {
+      setGoogleSubmitting(false);
     }
   }
 
@@ -251,7 +335,7 @@ export function AuthScreen({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || googleSubmitting}
                 className="w-full h-10 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-[#0B1120] text-sm font-semibold transition-colors"
               >
                 {submitting
@@ -348,7 +432,7 @@ export function AuthScreen({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || googleSubmitting}
                 className="w-full h-10 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-[#0B1120] text-sm font-semibold transition-colors"
               >
                 {submitting
@@ -361,6 +445,35 @@ export function AuthScreen({
               </button>
             </form>
           )}
+
+          {/* Circular Google / Gmail Sign-In */}
+          <div className="space-y-3 pt-1">
+            <div className="relative flex items-center">
+              <div className="flex-1 border-t border-slate-800" />
+              <span className="px-3 text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+                {ka ? 'ან' : 'or'}
+              </span>
+              <div className="flex-1 border-t border-slate-800" />
+            </div>
+
+            <div className="flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={submitting || googleSubmitting}
+                aria-label={ka ? 'Google (Gmail)-ით შესვლა' : 'Sign in with Google (Gmail)'}
+                title={ka ? 'Google (Gmail)-ით შესვლა' : 'Sign in with Google (Gmail)'}
+                className="w-12 h-12 rounded-full bg-white hover:bg-slate-100 active:scale-95 disabled:opacity-60 border border-slate-200/80 shadow-lg shadow-black/30 flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#111827]"
+              >
+                {googleSubmitting ? (
+                  <Loader2 className="w-5 h-5 text-slate-700 animate-spin" />
+                ) : (
+                  <GoogleLogoIcon className="w-6 h-6" />
+                )}
+              </button>
+              <span className="text-[11px] text-slate-400">Google / Gmail</span>
+            </div>
+          </div>
         </div>
       </main>
 

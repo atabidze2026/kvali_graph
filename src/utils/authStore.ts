@@ -1,4 +1,5 @@
 export type UserRole = 'admin' | 'analyst';
+export type AuthProvider = 'local' | 'google';
 
 export interface StoredUserRecord {
   id: string;
@@ -9,6 +10,8 @@ export interface StoredUserRecord {
   passwordHash: string;
   mustChangePassword: boolean;
   createdAt: string;
+  authProvider?: AuthProvider;
+  avatarUrl?: string;
 }
 
 export interface SafeUserView {
@@ -18,6 +21,8 @@ export interface SafeUserView {
   role: UserRole;
   mustChangePassword: boolean;
   createdAt: string;
+  authProvider?: AuthProvider;
+  avatarUrl?: string;
 }
 
 export interface AuthSession {
@@ -25,6 +30,8 @@ export interface AuthSession {
   fullName: string;
   email: string;
   role: UserRole;
+  authProvider?: AuthProvider;
+  avatarUrl?: string;
 }
 
 const STORAGE_USERS_KEY = 'kvali_graph_users_v1';
@@ -105,6 +112,8 @@ export function toSafeUserView(user: StoredUserRecord): SafeUserView {
     role: user.role,
     mustChangePassword: user.mustChangePassword,
     createdAt: user.createdAt,
+    authProvider: user.authProvider,
+    avatarUrl: user.avatarUrl,
   };
 }
 
@@ -186,6 +195,8 @@ export function readSession(): AuthSession | null {
       fullName: record.fullName,
       email: record.email,
       role: record.role,
+      authProvider: record.authProvider,
+      avatarUrl: record.avatarUrl,
     };
   } catch {
     return null;
@@ -198,6 +209,8 @@ export function saveSession(user: SafeUserView): AuthSession {
     fullName: user.fullName,
     email: user.email,
     role: user.role,
+    authProvider: user.authProvider,
+    avatarUrl: user.avatarUrl,
   };
   sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
   return session;
@@ -264,6 +277,59 @@ export async function registerAnalystAccount(params: {
     passwordHash,
     mustChangePassword: false,
     createdAt: new Date().toISOString(),
+  };
+  writeRawUsers([...users, record]);
+  return { ok: true, user: toSafeUserView(record) };
+}
+
+export async function authenticateWithGoogleProfile(params: {
+  email: string;
+  fullName: string;
+  avatarUrl?: string;
+  emailVerified: boolean;
+}): Promise<
+  | { ok: true; user: SafeUserView }
+  | { ok: false; code: 'INVALID_EMAIL' | 'EMAIL_NOT_VERIFIED' }
+> {
+  await ensureSeedAdminAccount();
+  const email = params.email.trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    return { ok: false, code: 'INVALID_EMAIL' };
+  }
+  if (!params.emailVerified) {
+    return { ok: false, code: 'EMAIL_NOT_VERIFIED' };
+  }
+
+  const users = readRawUsers();
+  const existingIdx = users.findIndex((u) => u.email.toLowerCase() === email);
+  if (existingIdx !== -1) {
+    const existing = users[existingIdx];
+    const updated: StoredUserRecord = {
+      ...existing,
+      avatarUrl: params.avatarUrl || existing.avatarUrl,
+      fullName: existing.fullName || params.fullName.trim() || email.split('@')[0],
+      authProvider: existing.authProvider || 'google',
+    };
+    const nextList = [...users];
+    nextList[existingIdx] = updated;
+    writeRawUsers(nextList);
+    return { ok: true, user: toSafeUserView(updated) };
+  }
+
+  const salt = generateSaltHex(16);
+  const randomSecret = generateSaltHex(32);
+  const passwordHash = await hashPasswordWithSalt(randomSecret, salt);
+  const record: StoredUserRecord = {
+    id: `user-google-${Date.now()}-${generateSaltHex(3)}`,
+    fullName: params.fullName.trim() || email.split('@')[0] || 'Google User',
+    email,
+    role: 'analyst',
+    passwordSalt: salt,
+    passwordHash,
+    mustChangePassword: false,
+    createdAt: new Date().toISOString(),
+    authProvider: 'google',
+    avatarUrl: params.avatarUrl,
   };
   writeRawUsers([...users, record]);
   return { ok: true, user: toSafeUserView(record) };
