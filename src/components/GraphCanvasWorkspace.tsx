@@ -2,6 +2,7 @@ import {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   type PointerEvent,
   type DragEvent,
   type MouseEvent,
@@ -41,6 +42,7 @@ import type {
   Language,
   NodeColor,
   NodeShape,
+  PortId,
 } from '../types/graph';
 import { TRANSLATIONS, formatConfidence } from '../utils/i18n';
 import { COLOR_TOKENS, GraphIcon, OSINT_ENTITY_TYPES, getEntityPreset } from '../utils/iconCatalog';
@@ -79,72 +81,145 @@ interface GraphCanvasWorkspaceProps {
   onContextAddConnectedNode?: (node: GraphNode) => void;
 }
 
-function getEdgePath(
-  sx: number,
-  sy: number,
-  tx: number,
-  ty: number,
-  curve: GraphEdge['curve']
-): { d: string; labelX: number; labelY: number } {
-  const mx = (sx + tx) / 2;
-  const my = (sy + ty) / 2;
-  if (curve === 'straight') {
-    return { d: `M ${sx} ${sy} L ${tx} ${ty}`, labelX: mx, labelY: my };
-  }
-  if (curve === 'step') {
-    return {
-      d: `M ${sx} ${sy} L ${mx} ${sy} L ${mx} ${ty} L ${tx} ${ty}`,
-      labelX: mx,
-      labelY: my,
-    };
-  }
-  const dx = Math.abs(tx - sx);
-  const offset = Math.min(80, Math.max(24, dx * 0.22));
-  const cx = mx;
-  const cy = my - offset;
-  return {
-    d: `M ${sx} ${sy} Q ${cx} ${cy} ${tx} ${ty}`,
-    labelX: 0.25 * sx + 0.5 * cx + 0.25 * tx,
-    labelY: 0.25 * sy + 0.5 * cy + 0.25 * ty,
-  };
-}
-
-type PortId = 't' | 'tr' | 'r' | 'br' | 'b' | 'bl' | 'l' | 'tl';
-
 interface PortConfig {
   id: PortId;
-  className: string;
+  /** Fraction [0..1] along box width/height for card/note/group/circle */
+  px: number;
+  py: number;
+  /** Optional explicit offset from shape center (used for diamond vertices) */
+  ox?: number;
+  oy?: number;
+  /** Outward unit normal vector */
   dx: number;
   dy: number;
 }
 
 const CARD_PORTS: PortConfig[] = [
-  { id: 't', className: 'left-1/2 -top-2 -translate-x-1/2', dx: 0, dy: -1 },
-  { id: 'tr', className: 'right-5 -top-2', dx: 0.7, dy: -0.7 },
-  { id: 'r', className: '-right-2 top-1/2 -translate-y-1/2', dx: 1, dy: 0 },
-  { id: 'br', className: 'right-5 -bottom-2', dx: 0.7, dy: 0.7 },
-  { id: 'b', className: 'left-1/2 -bottom-2 -translate-x-1/2', dx: 0, dy: 1 },
-  { id: 'bl', className: 'left-5 -bottom-2', dx: -0.7, dy: 0.7 },
-  { id: 'l', className: '-left-2 top-1/2 -translate-y-1/2', dx: -1, dy: 0 },
-  { id: 'tl', className: 'left-5 -top-2', dx: -0.7, dy: -0.7 },
+  { id: 't', px: 0.5, py: 0, dx: 0, dy: -1 },
+  { id: 'tr', px: 0.82, py: 0, dx: 0.45, dy: -0.89 },
+  { id: 'r', px: 1, py: 0.5, dx: 1, dy: 0 },
+  { id: 'br', px: 0.82, py: 1, dx: 0.45, dy: 0.89 },
+  { id: 'b', px: 0.5, py: 1, dx: 0, dy: 1 },
+  { id: 'bl', px: 0.18, py: 1, dx: -0.45, dy: 0.89 },
+  { id: 'l', px: 0, py: 0.5, dx: -1, dy: 0 },
+  { id: 'tl', px: 0.18, py: 0, dx: -0.45, dy: -0.89 },
 ];
 
 const CIRCLE_PORTS: PortConfig[] = [
-  { id: 't', className: 'left-1/2 -top-2.5 -translate-x-1/2', dx: 0, dy: -1 },
-  { id: 'r', className: '-right-2.5 top-1/2 -translate-y-1/2', dx: 1, dy: 0 },
-  { id: 'b', className: 'left-1/2 -bottom-2.5 -translate-x-1/2', dx: 0, dy: 1 },
-  { id: 'l', className: '-left-2.5 top-1/2 -translate-y-1/2', dx: -1, dy: 0 },
+  { id: 't', px: 0.5, py: 0, dx: 0, dy: -1 },
+  { id: 'r', px: 1, py: 0.5, dx: 1, dy: 0 },
+  { id: 'b', px: 0.5, py: 1, dx: 0, dy: 1 },
+  { id: 'l', px: 0, py: 0.5, dx: -1, dy: 0 },
 ];
 
+// Rotated w-16 h-16 (64px) square -> vertex distance from center = 64 * sqrt(2) / 2 ≈ 45.25px
+const DIAMOND_VERTEX_R = 45.25;
 const DIAMOND_PORTS: PortConfig[] = [
-  { id: 't', className: 'left-1/2 -top-5 -translate-x-1/2', dx: 0, dy: -1 },
-  { id: 'r', className: '-right-5 top-1/2 -translate-y-1/2', dx: 1, dy: 0 },
-  { id: 'b', className: 'left-1/2 -bottom-5 -translate-x-1/2', dx: 0, dy: 1 },
-  { id: 'l', className: '-left-5 top-1/2 -translate-y-1/2', dx: -1, dy: 0 },
+  { id: 't', px: 0.5, py: 0, ox: 0, oy: -DIAMOND_VERTEX_R, dx: 0, dy: -1 },
+  { id: 'r', px: 1, py: 0.5, ox: DIAMOND_VERTEX_R, oy: 0, dx: 1, dy: 0 },
+  { id: 'b', px: 0.5, py: 1, ox: 0, oy: DIAMOND_VERTEX_R, dx: 0, dy: 1 },
+  { id: 'l', px: 0, py: 0.5, ox: -DIAMOND_VERTEX_R, oy: 0, dx: -1, dy: 0 },
 ];
+
+function getPortsForShape(shape: NodeShape): PortConfig[] {
+  if (shape === 'circle') return CIRCLE_PORTS;
+  if (shape === 'diamond') return DIAMOND_PORTS;
+  return CARD_PORTS;
+}
+
+function getDefaultNodeSize(node: GraphNode): { w: number; h: number } {
+  if (node.shape === 'group') return { w: node.width || 320, h: node.height || 240 };
+  if (node.shape === 'note') return { w: node.width || 240, h: node.height || 130 };
+  if (node.shape === 'circle') return { w: 100, h: 86 };
+  if (node.shape === 'diamond') return { w: 104, h: 108 };
+  return { w: 228, h: 88 };
+}
+
+function computePortAnchorWorld(
+  node: GraphNode,
+  portId: PortId,
+  size: { w: number; h: number },
+  scale = 1
+): { x: number; y: number; dx: number; dy: number } {
+  const ports = getPortsForShape(node.shape);
+  const port = ports.find((p) => p.id === portId) || ports[0];
+
+  if (node.shape === 'circle') {
+    const r = 28;
+    const cyLocal = -size.h / 2 + 28;
+    const lx = (port.px - 0.5) * (r * 2);
+    const ly = cyLocal + (port.py - 0.5) * (r * 2);
+    return {
+      x: node.x + lx * scale,
+      y: node.y + ly * scale,
+      dx: port.dx,
+      dy: port.dy,
+    };
+  }
+
+  if (node.shape === 'diamond') {
+    const cyLocal = -size.h / 2 + 32;
+    const lx = port.ox ?? 0;
+    const ly = cyLocal + (port.oy ?? 0);
+    return {
+      x: node.x + lx * scale,
+      y: node.y + ly * scale,
+      dx: port.dx,
+      dy: port.dy,
+    };
+  }
+
+  const lx = (port.px - 0.5) * size.w;
+  const ly = (port.py - 0.5) * size.h;
+  return {
+    x: node.x + lx * scale,
+    y: node.y + ly * scale,
+    dx: port.dx,
+    dy: port.dy,
+  };
+}
+
+function pickNearestFacingPorts(
+  src: GraphNode,
+  dst: GraphNode,
+  srcSize: { w: number; h: number },
+  dstSize: { w: number; h: number },
+  srcScale = 1,
+  dstScale = 1
+): { sourcePort: PortId; targetPort: PortId } {
+  const dx = dst.x - src.x;
+  const dy = dst.y - src.y;
+  let sourcePort: PortId;
+  let targetPort: PortId;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    sourcePort = dx >= 0 ? 'r' : 'l';
+    targetPort = dx >= 0 ? 'l' : 'r';
+  } else {
+    sourcePort = dy >= 0 ? 'b' : 't';
+    targetPort = dy >= 0 ? 't' : 'b';
+  }
+  // If using explicit anchor distance check for cards with matching side, verify shortest among cardinal ports
+  const srcCardinals: PortId[] = ['t', 'r', 'b', 'l'];
+  const dstCardinals: PortId[] = ['t', 'r', 'b', 'l'];
+  let bestDist = Infinity;
+  for (const sp of srcCardinals) {
+    const sPt = computePortAnchorWorld(src, sp, srcSize, srcScale);
+    for (const dp of dstCardinals) {
+      const dPt = computePortAnchorWorld(dst, dp, dstSize, dstScale);
+      const dist = Math.hypot(dPt.x - sPt.x, dPt.y - sPt.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        sourcePort = sp;
+        targetPort = dp;
+      }
+    }
+  }
+  return { sourcePort, targetPort };
+}
 
 interface ConnectingLineState {
   sourceId: string;
+  sourcePort: PortId;
   startX: number;
   startY: number;
   startDx: number;
@@ -152,6 +227,7 @@ interface ConnectingLineState {
   endX: number;
   endY: number;
   snapTargetId: string | null;
+  snapPort: PortId | null;
   snapDx: number;
   snapDy: number;
   startClientX: number;
@@ -169,14 +245,51 @@ function getPortBezierPath(
   ey: number,
   edx: number,
   edy: number
-): string {
+): { d: string; labelX: number; labelY: number } {
   const dist = Math.hypot(ex - sx, ey - sy);
   const bend = Math.max(36, Math.min(130, dist * 0.42));
   const c1x = sx + sdx * bend;
   const c1y = sy + sdy * bend;
   const c2x = edx === 0 && edy === 0 ? ex : ex + edx * bend;
   const c2y = edx === 0 && edy === 0 ? ey : ey + edy * bend;
-  return `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${ex} ${ey}`;
+  return {
+    d: `M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${ex} ${ey}`,
+    labelX: 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * ex,
+    labelY: 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ey,
+  };
+}
+
+function getAnchoredEdgePath(
+  sx: number,
+  sy: number,
+  sdx: number,
+  sdy: number,
+  ex: number,
+  ey: number,
+  edx: number,
+  edy: number,
+  curve: GraphEdge['curve']
+): { d: string; labelX: number; labelY: number } {
+  const mx = (sx + ex) / 2;
+  const my = (sy + ey) / 2;
+  if (curve === 'straight') {
+    return { d: `M ${sx} ${sy} L ${ex} ${ey}`, labelX: mx, labelY: my };
+  }
+  if (curve === 'step') {
+    if (Math.abs(sdx) >= Math.abs(sdy)) {
+      return {
+        d: `M ${sx} ${sy} L ${mx} ${sy} L ${mx} ${ey} L ${ex} ${ey}`,
+        labelX: mx,
+        labelY: my,
+      };
+    }
+    return {
+      d: `M ${sx} ${sy} L ${sx} ${my} L ${ex} ${my} L ${ex} ${ey}`,
+      labelX: mx,
+      labelY: my,
+    };
+  }
+  return getPortBezierPath(sx, sy, sdx, sdy, ex, ey, edx, edy);
 }
 
 export function GraphCanvasWorkspace({
@@ -225,6 +338,42 @@ export function GraphCanvasWorkspace({
     dx: number;
     dy: number;
   } | null>(null);
+  const nodeSizesRef = useRef<Map<string, { w: number; h: number }>>(new Map());
+  const [, bumpNodeSizesVersion] = useState(0);
+
+  useLayoutEffect(() => {
+    const container = canvasRef.current;
+    if (!container) return;
+    let changed = false;
+    const seen = new Set<string>();
+    const elements = container.querySelectorAll<HTMLElement>('[data-node-id]');
+    elements.forEach((el) => {
+      const id = el.dataset.nodeId;
+      if (!id) return;
+      seen.add(id);
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (w <= 0 || h <= 0) return;
+      const prev = nodeSizesRef.current.get(id);
+      if (!prev || prev.w !== w || prev.h !== h) {
+        nodeSizesRef.current.set(id, { w, h });
+        changed = true;
+      }
+    });
+    for (const key of Array.from(nodeSizesRef.current.keys())) {
+      if (!seen.has(key)) {
+        nodeSizesRef.current.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      bumpNodeSizesVersion((v) => v + 1);
+    }
+  });
+
+  function getMeasuredNodeSize(node: GraphNode): { w: number; h: number } {
+    return nodeSizesRef.current.get(node.id) || getDefaultNodeSize(node);
+  }
 
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingNodeValue, setEditingNodeValue] = useState('');
@@ -376,12 +525,25 @@ export function GraphCanvasWorkspace({
     };
   }
 
-  function createConnection(sourceId: string, targetId: string) {
+  function getNodeHubScale(nodeId: string): number {
+    if (!highlightKeyNodes) return 1;
+    const deg = nodeDegreeMap.get(nodeId) || 0;
+    return Number((1 + Math.min(0.28, deg * 0.055)).toFixed(3));
+  }
+
+  function createConnection(
+    sourceId: string,
+    targetId: string,
+    sourcePort?: PortId,
+    targetPort?: PortId
+  ) {
     if (sourceId === targetId) return;
     const nextEdge: GraphEdge = {
       id: `edge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       source: sourceId,
       target: targetId,
+      sourcePort,
+      targetPort,
       relation: pendingRelationLabel.trim() || 'associated_with',
       style: 'solid',
       curve: 'bezier',
@@ -396,6 +558,10 @@ export function GraphCanvasWorkspace({
 
   const createConnectionRef = useRef(createConnection);
   createConnectionRef.current = createConnection;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const highlightKeyNodesRef = useRef(highlightKeyNodes);
+  highlightKeyNodesRef.current = highlightKeyNodes;
 
   function clientToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -406,21 +572,25 @@ export function GraphCanvasWorkspace({
     };
   }
 
-  function getElementCenterWorld(el: HTMLElement): { x: number; y: number } {
-    const r = el.getBoundingClientRect();
-    return clientToWorld(r.left + r.width / 2, r.top + r.height / 2);
+  function getScaleForNodeLive(nodeId: string): number {
+    if (!highlightKeyNodesRef.current) return 1;
+    let deg = 0;
+    for (const ed of projectRef.current.edges) {
+      if (ed.source === nodeId || ed.target === nodeId) deg += 1;
+    }
+    return Number((1 + Math.min(0.28, deg * 0.055)).toFixed(3));
   }
 
   function findSnapTarget(
     clientX: number,
     clientY: number,
     sourceId: string
-  ): { nodeId: string; x: number; y: number; dx: number; dy: number } | null {
+  ): { nodeId: string; portId: PortId; x: number; y: number; dx: number; dy: number } | null {
     const container = canvasRef.current;
     if (!container) return null;
-    const SNAP_MARGIN = 30;
+    const SNAP_MARGIN = 32;
     const elements = container.querySelectorAll<HTMLElement>('[data-node-id]');
-    let best: { nodeId: string; area: number; rect: DOMRect; dist: number } | null = null;
+    let best: { nodeId: string; area: number; rect: DOMRect; dist: number; el: HTMLElement } | null = null;
 
     elements.forEach((el) => {
       const nodeId = el.dataset.nodeId;
@@ -443,57 +613,65 @@ export function GraphCanvasWorkspace({
         dist < best.dist - 4 ||
         (Math.abs(dist - best.dist) <= 4 && area < best.area)
       ) {
-        best = { nodeId, area, rect, dist };
+        best = { nodeId, area, rect, dist, el };
       }
     });
 
     if (!best) return null;
-    const { nodeId, rect } = best as { nodeId: string; rect: DOMRect };
-    const candidates = [
-      { x: rect.left + rect.width / 2, y: rect.top, dx: 0, dy: -1 },
-      { x: rect.right, y: rect.top + rect.height / 2, dx: 1, dy: 0 },
-      { x: rect.left + rect.width / 2, y: rect.bottom, dx: 0, dy: 1 },
-      { x: rect.left, y: rect.top + rect.height / 2, dx: -1, dy: 0 },
-    ];
-    let nearest = candidates[0];
+    const { nodeId, el } = best as { nodeId: string; el: HTMLElement };
+    const targetNode = projectRef.current.nodes.find((n) => n.id === nodeId);
+    if (!targetNode) return null;
+
+    const size = {
+      w: el.offsetWidth || getDefaultNodeSize(targetNode).w,
+      h: el.offsetHeight || getDefaultNodeSize(targetNode).h,
+    };
+    const scale = getScaleForNodeLive(nodeId);
+    const cursorWorld = clientToWorld(clientX, clientY);
+    const ports = getPortsForShape(targetNode.shape);
+
+    let bestPort = ports[0];
+    let bestAnchor = computePortAnchorWorld(targetNode, bestPort.id, size, scale);
     let bestDist = Infinity;
-    for (const c of candidates) {
-      const d = Math.hypot(clientX - c.x, clientY - c.y);
+
+    for (const p of ports) {
+      const anchor = computePortAnchorWorld(targetNode, p.id, size, scale);
+      const d = Math.hypot(cursorWorld.x - anchor.x, cursorWorld.y - anchor.y);
       if (d < bestDist) {
         bestDist = d;
-        nearest = c;
+        bestPort = p;
+        bestAnchor = anchor;
       }
     }
-    const worldPt = clientToWorld(nearest.x, nearest.y);
+
     return {
       nodeId,
-      x: worldPt.x,
-      y: worldPt.y,
-      dx: nearest.dx,
-      dy: nearest.dy,
+      portId: bestPort.id,
+      x: bestAnchor.x,
+      y: bestAnchor.y,
+      dx: bestAnchor.dx,
+      dy: bestAnchor.dy,
     };
   }
 
-  function handlePortPointerEnter(
-    e: PointerEvent<HTMLButtonElement>,
-    nodeId: string,
-    port: PortConfig
-  ) {
+  function handlePortPointerEnter(node: GraphNode, port: PortConfig) {
     if (connectingDragRef.current) return;
-    const pt = getElementCenterWorld(e.currentTarget);
+    const size = getMeasuredNodeSize(node);
+    const scale = getNodeHubScale(node.id);
+    const pt = computePortAnchorWorld(node, port.id, size, scale);
     setHoveredPort({
-      nodeId,
+      nodeId: node.id,
       portId: port.id,
       x: pt.x,
       y: pt.y,
-      dx: port.dx,
-      dy: port.dy,
+      dx: pt.dx,
+      dy: pt.dy,
     });
   }
 
   function handlePortPointerDown(
     e: PointerEvent<HTMLButtonElement>,
-    nodeId: string,
+    node: GraphNode,
     port: PortConfig
   ) {
     if (e.button !== 0) return;
@@ -506,23 +684,27 @@ export function GraphCanvasWorkspace({
 
     const existing = connectingDragRef.current;
     if (existing && existing.sticky) {
-      if (existing.sourceId !== nodeId) {
-        createConnection(existing.sourceId, nodeId);
+      if (existing.sourceId !== node.id) {
+        createConnection(existing.sourceId, node.id, existing.sourcePort, port.id);
       }
       setConnectingDrag(null);
       return;
     }
 
-    const startPt = getElementCenterWorld(e.currentTarget);
+    const size = getMeasuredNodeSize(node);
+    const scale = getNodeHubScale(node.id);
+    const startPt = computePortAnchorWorld(node, port.id, size, scale);
     setConnectingDrag({
-      sourceId: nodeId,
+      sourceId: node.id,
+      sourcePort: port.id,
       startX: startPt.x,
       startY: startPt.y,
-      startDx: port.dx,
-      startDy: port.dy,
-      endX: startPt.x + port.dx * 16,
-      endY: startPt.y + port.dy * 16,
+      startDx: startPt.dx,
+      startDy: startPt.dy,
+      endX: startPt.x + startPt.dx * 16,
+      endY: startPt.y + startPt.dy * 16,
       snapTargetId: null,
+      snapPort: null,
       snapDx: 0,
       snapDy: 0,
       startClientX: e.clientX,
@@ -532,31 +714,47 @@ export function GraphCanvasWorkspace({
     });
   }
 
-  function renderNodePorts(nodeId: string, ports: PortConfig[]) {
+  function renderNodePorts(node: GraphNode, ports: PortConfig[], activeSnapPort?: PortId | null) {
     const portTitle =
       lang === 'ka'
         ? 'გადაიტანეთ ან დააჭირეთ სხვა ელემენტთან დასაკავშირებლად'
         : 'Drag or click to connect to another element';
     return ports.map((port) => {
       const isHovered =
-        hoveredPort?.nodeId === nodeId && hoveredPort?.portId === port.id;
+        hoveredPort?.nodeId === node.id && hoveredPort?.portId === port.id;
+      const isSnapPort = activeSnapPort === port.id;
+      const style =
+        node.shape === 'diamond' && port.ox !== undefined && port.oy !== undefined
+          ? {
+              left: `calc(50% + ${port.ox}px)`,
+              top: `calc(50% + ${port.oy}px)`,
+              transform: 'translate(-50%, -50%)',
+            }
+          : {
+              left: `${port.px * 100}%`,
+              top: `${port.py * 100}%`,
+              transform: 'translate(-50%, -50%)',
+            };
       return (
         <button
           key={port.id}
           type="button"
           data-port-id={port.id}
-          onPointerEnter={(e) => handlePortPointerEnter(e, nodeId, port)}
+          style={style}
+          onPointerEnter={() => handlePortPointerEnter(node, port)}
           onPointerLeave={() => {
             setHoveredPort((prev) =>
-              prev && prev.nodeId === nodeId && prev.portId === port.id ? null : prev
+              prev && prev.nodeId === node.id && prev.portId === port.id ? null : prev
             );
           }}
-          onPointerDown={(e) => handlePortPointerDown(e, nodeId, port)}
+          onPointerDown={(e) => handlePortPointerDown(e, node, port)}
           onClick={(e) => e.stopPropagation()}
           title={portTitle}
           aria-label={portTitle}
-          className={`absolute ${port.className} w-3.5 h-3.5 rounded-full border-2 shadow-sm cursor-crosshair z-30 transition-all duration-100 ${
-            isHovered
+          className={`absolute w-3.5 h-3.5 rounded-full border-2 shadow-sm cursor-crosshair z-30 transition-all duration-100 ${
+            isSnapPort
+              ? 'bg-cyan-400 border-white scale-150 ring-4 ring-cyan-400/55'
+              : isHovered
               ? 'bg-cyan-400 border-white scale-135 ring-4 ring-cyan-400/40'
               : 'bg-white dark:bg-[#0B1120] border-cyan-500 hover:bg-cyan-400 hover:border-white hover:scale-125 hover:ring-4 hover:ring-cyan-400/35'
           }`}
@@ -582,6 +780,7 @@ export function GraphCanvasWorkspace({
         endX: snap ? snap.x : cursorWorld.x,
         endY: snap ? snap.y : cursorWorld.y,
         snapTargetId: snap ? snap.nodeId : null,
+        snapPort: snap ? snap.portId : null,
         snapDx: snap ? snap.dx : 0,
         snapDy: snap ? snap.dy : 0,
       });
@@ -594,7 +793,7 @@ export function GraphCanvasWorkspace({
 
       if (cur.moved) {
         if (snap) {
-          createConnectionRef.current(cur.sourceId, snap.nodeId);
+          createConnectionRef.current(cur.sourceId, snap.nodeId, cur.sourcePort, snap.portId);
         }
         setConnectingDrag(null);
         return;
@@ -602,7 +801,7 @@ export function GraphCanvasWorkspace({
 
       if (cur.sticky) {
         if (snap) {
-          createConnectionRef.current(cur.sourceId, snap.nodeId);
+          createConnectionRef.current(cur.sourceId, snap.nodeId, cur.sourcePort, snap.portId);
         }
         setConnectingDrag(null);
         return;
@@ -667,8 +866,12 @@ export function GraphCanvasWorkspace({
     if (editingNodeId === node.id) return;
 
     if (connectingDragRef.current && connectingDragRef.current.sticky) {
-      if (connectingDragRef.current.sourceId !== node.id) {
-        createConnection(connectingDragRef.current.sourceId, node.id);
+      const active = connectingDragRef.current;
+      if (active.sourceId !== node.id) {
+        const snap = findSnapTarget(e.clientX, e.clientY, active.sourceId);
+        const targetPort =
+          snap && snap.nodeId === node.id ? snap.portId : active.snapTargetId === node.id && active.snapPort ? active.snapPort : undefined;
+        createConnection(active.sourceId, node.id, active.sourcePort, targetPort);
       }
       setConnectingDrag(null);
       return;
@@ -728,9 +931,10 @@ export function GraphCanvasWorkspace({
 
     if (e.target !== canvasRef.current && !(e.target as HTMLElement).dataset.canvasBg) return;
     if (connectingDragRef.current) {
-      const snap = findSnapTarget(e.clientX, e.clientY, connectingDragRef.current.sourceId);
+      const active = connectingDragRef.current;
+      const snap = findSnapTarget(e.clientX, e.clientY, active.sourceId);
       if (snap) {
-        createConnection(connectingDragRef.current.sourceId, snap.nodeId);
+        createConnection(active.sourceId, snap.nodeId, active.sourcePort, snap.portId);
       }
       setConnectingDrag(null);
       return;
@@ -1442,7 +1646,37 @@ export function GraphCanvasWorkspace({
               const src = visibleNodes.find((n) => n.id === edge.source);
               const dst = visibleNodes.find((n) => n.id === edge.target);
               if (!src || !dst) return null;
-              const { d, labelX, labelY } = getEdgePath(src.x, src.y, dst.x, dst.y, edge.curve);
+              const srcSize = getMeasuredNodeSize(src);
+              const dstSize = getMeasuredNodeSize(dst);
+              const srcScale = getNodeHubScale(src.id);
+              const dstScale = getNodeHubScale(dst.id);
+              const fallbackPorts =
+                !edge.sourcePort || !edge.targetPort
+                  ? pickNearestFacingPorts(src, dst, srcSize, dstSize, srcScale, dstScale)
+                  : null;
+              const srcAnchor = computePortAnchorWorld(
+                src,
+                edge.sourcePort || fallbackPorts!.sourcePort,
+                srcSize,
+                srcScale
+              );
+              const dstAnchor = computePortAnchorWorld(
+                dst,
+                edge.targetPort || fallbackPorts!.targetPort,
+                dstSize,
+                dstScale
+              );
+              const { d, labelX, labelY } = getAnchoredEdgePath(
+                srcAnchor.x,
+                srcAnchor.y,
+                srcAnchor.dx,
+                srcAnchor.dy,
+                dstAnchor.x,
+                dstAnchor.y,
+                dstAnchor.dx,
+                dstAnchor.dy,
+                edge.curve
+              );
               const stroke = COLOR_TOKENS[edge.color].hex;
               const isSelected = selectedEdgeId === edge.id;
               const edgeDimmed = lowerSearch && !nodeMatchesSearch(src) && !nodeMatchesSearch(dst);
@@ -1525,6 +1759,26 @@ export function GraphCanvasWorkspace({
                       {edge.relation}
                     </text>
                   </g>
+                  {isSelected && (
+                    <g className="pointer-events-none">
+                      <circle
+                        cx={srcAnchor.x}
+                        cy={srcAnchor.y}
+                        r={4.5}
+                        fill={stroke}
+                        stroke="#ffffff"
+                        strokeWidth={1.5}
+                      />
+                      <circle
+                        cx={dstAnchor.x}
+                        cy={dstAnchor.y}
+                        r={4.5}
+                        fill={stroke}
+                        stroke="#ffffff"
+                        strokeWidth={1.5}
+                      />
+                    </g>
+                  )}
                 </g>
               );
             })}
@@ -1550,7 +1804,7 @@ export function GraphCanvasWorkspace({
 
             {connectingDrag && (() => {
               const isSnapped = Boolean(connectingDrag.snapTargetId);
-              const d = getPortBezierPath(
+              const { d } = getPortBezierPath(
                 connectingDrag.startX,
                 connectingDrag.startY,
                 connectingDrag.startDx,
@@ -1619,7 +1873,37 @@ export function GraphCanvasWorkspace({
             const src = edge ? project.nodes.find((n) => n.id === edge.source) : null;
             const dst = edge ? project.nodes.find((n) => n.id === edge.target) : null;
             if (!edge || !src || !dst) return null;
-            const { labelX, labelY } = getEdgePath(src.x, src.y, dst.x, dst.y, edge.curve);
+            const srcSize = getMeasuredNodeSize(src);
+            const dstSize = getMeasuredNodeSize(dst);
+            const srcScale = getNodeHubScale(src.id);
+            const dstScale = getNodeHubScale(dst.id);
+            const fallbackPorts =
+              !edge.sourcePort || !edge.targetPort
+                ? pickNearestFacingPorts(src, dst, srcSize, dstSize, srcScale, dstScale)
+                : null;
+            const srcAnchor = computePortAnchorWorld(
+              src,
+              edge.sourcePort || fallbackPorts!.sourcePort,
+              srcSize,
+              srcScale
+            );
+            const dstAnchor = computePortAnchorWorld(
+              dst,
+              edge.targetPort || fallbackPorts!.targetPort,
+              dstSize,
+              dstScale
+            );
+            const { labelX, labelY } = getAnchoredEdgePath(
+              srcAnchor.x,
+              srcAnchor.y,
+              srcAnchor.dx,
+              srcAnchor.dy,
+              dstAnchor.x,
+              dstAnchor.y,
+              dstAnchor.dx,
+              dstAnchor.dy,
+              edge.curve
+            );
             return (
               <input
                 autoFocus
@@ -1770,7 +2054,7 @@ export function GraphCanvasWorkspace({
                       className="absolute bottom-1.5 right-1.5 w-3.5 h-3.5 rounded-sm bg-blue-500 cursor-nwse-resize"
                     />
                   )}
-                  {isSelected && !connectMode && renderNodePorts(node.id, CARD_PORTS)}
+                  {(isSelected || isSnapTarget) && !connectMode && renderNodePorts(node, CARD_PORTS, isSnapTarget ? connectingDrag?.snapPort : null)}
                 </div>
               );
             }
@@ -1833,7 +2117,7 @@ export function GraphCanvasWorkspace({
                         <ShieldAlert className="w-2.5 h-2.5" />
                       </span>
                     )}
-                    {isSelected && !connectMode && renderNodePorts(node.id, CIRCLE_PORTS)}
+                    {(isSelected || isSnapTarget) && !connectMode && renderNodePorts(node, CIRCLE_PORTS, isSnapTarget ? connectingDrag?.snapPort : null)}
                   </div>
                   <span className="px-2 py-0.5 rounded bg-white/95 dark:bg-[#1E293B]/95 border border-slate-200 dark:border-[#334155] text-xs font-semibold text-slate-900 dark:text-white max-w-[165px] truncate">
                     {displayText(node.label, node.entityType)}
@@ -1905,7 +2189,7 @@ export function GraphCanvasWorkspace({
                         <ShieldAlert className="w-2.5 h-2.5" />
                       </span>
                     )}
-                    {isSelected && !connectMode && renderNodePorts(node.id, DIAMOND_PORTS)}
+                    {(isSelected || isSnapTarget) && !connectMode && renderNodePorts(node, DIAMOND_PORTS, isSnapTarget ? connectingDrag?.snapPort : null)}
                   </div>
                   <span className="mt-3 px-2 py-0.5 rounded bg-white/95 dark:bg-[#1E293B]/95 border border-slate-200 dark:border-[#334155] text-xs font-semibold text-slate-900 dark:text-white max-w-[175px] truncate">
                     {displayText(node.label, node.entityType)}
@@ -1981,7 +2265,7 @@ export function GraphCanvasWorkspace({
                       ×{degree}
                     </span>
                   )}
-                  {isSelected && !connectMode && renderNodePorts(node.id, CARD_PORTS)}
+                  {(isSelected || isSnapTarget) && !connectMode && renderNodePorts(node, CARD_PORTS, isSnapTarget ? connectingDrag?.snapPort : null)}
                 </div>
               );
             }
@@ -2157,7 +2441,7 @@ export function GraphCanvasWorkspace({
                   </div>
                 )}
 
-                {isSelected && !connectMode && renderNodePorts(node.id, CARD_PORTS)}
+                {(isSelected || isSnapTarget) && !connectMode && renderNodePorts(node, CARD_PORTS, isSnapTarget ? connectingDrag?.snapPort : null)}
               </div>
             );
           })}

@@ -250,11 +250,14 @@ export interface GraphNode {
 export type EdgeStyle = 'solid' | 'dashed' | 'dotted';
 export type EdgeCurve = 'bezier' | 'straight' | 'step';
 export type EdgeDirection = 'directed' | 'bidirectional' | 'undirected';
+export type PortId = 't' | 'tr' | 'r' | 'br' | 'b' | 'bl' | 'l' | 'tl';
 
 export interface GraphEdge {
   id: string;
   source: string;
   target: string;
+  sourcePort?: PortId;
+  targetPort?: PortId;
   relation: string;
   style: EdgeStyle;
   curve: EdgeCurve;
