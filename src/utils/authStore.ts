@@ -36,6 +36,17 @@ export interface AuthSession {
 
 const STORAGE_USERS_KEY = 'kvali_graph_users_v1';
 const SESSION_STORAGE_KEY = 'kvali_graph_session_v1';
+const RESET_STORAGE_KEY = 'kvali_graph_pwd_reset_v1';
+const RESET_CODE_TTL_MS = 10 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+
+interface StoredResetRecord {
+  email: string;
+  salt: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
 
 const DEFAULT_ADMIN_EMAIL = 'admin@osintel.ge';
 const DEFAULT_ADMIN_NAME = 'System Administrator';
@@ -333,6 +344,158 @@ export async function authenticateWithGoogleProfile(params: {
   };
   writeRawUsers([...users, record]);
   return { ok: true, user: toSafeUserView(record) };
+}
+
+function generateResetCode(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const num = buf[0] % 1_000_000;
+  return String(num).padStart(6, '0');
+}
+
+export function clearPendingPasswordReset(): void {
+  sessionStorage.removeItem(RESET_STORAGE_KEY);
+}
+
+export async function requestPasswordReset(emailInput: string): Promise<
+  | {
+      ok: true;
+      email: string;
+      codeOnce: string;
+      expiresAt: number;
+      isGoogleAccount: boolean;
+    }
+  | { ok: false; code: 'INVALID_EMAIL' | 'NOT_FOUND' }
+> {
+  await ensureSeedAdminAccount();
+  const email = emailInput.trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    return { ok: false, code: 'INVALID_EMAIL' };
+  }
+
+  const users = readRawUsers();
+  const match = users.find((u) => u.email.toLowerCase() === email);
+  if (!match) {
+    return { ok: false, code: 'NOT_FOUND' };
+  }
+
+  const codeOnce = generateResetCode();
+  const salt = generateSaltHex(16);
+  const codeHash = await hashPasswordWithSalt(codeOnce, salt);
+  const expiresAt = Date.now() + RESET_CODE_TTL_MS;
+
+  const record: StoredResetRecord = {
+    email,
+    salt,
+    codeHash,
+    expiresAt,
+    attempts: 0,
+  };
+  sessionStorage.setItem(RESET_STORAGE_KEY, JSON.stringify(record));
+
+  return {
+    ok: true,
+    email,
+    codeOnce,
+    expiresAt,
+    isGoogleAccount: match.authProvider === 'google',
+  };
+}
+
+export async function confirmPasswordReset(params: {
+  email: string;
+  code: string;
+  newPassword: string;
+}): Promise<
+  | { ok: true; user: SafeUserView }
+  | {
+      ok: false;
+      code:
+        | 'WEAK_PASSWORD'
+        | 'NO_ACTIVE_RESET'
+        | 'CODE_EXPIRED'
+        | 'INVALID_CODE'
+        | 'TOO_MANY_ATTEMPTS'
+        | 'NOT_FOUND';
+      attemptsRemaining?: number;
+    }
+> {
+  if (params.newPassword.length < 8) {
+    return { ok: false, code: 'WEAK_PASSWORD' };
+  }
+
+  const email = params.email.trim().toLowerCase();
+  const raw = sessionStorage.getItem(RESET_STORAGE_KEY);
+  if (!raw) {
+    return { ok: false, code: 'NO_ACTIVE_RESET' };
+  }
+
+  let record: StoredResetRecord;
+  try {
+    record = JSON.parse(raw) as StoredResetRecord;
+  } catch {
+    clearPendingPasswordReset();
+    return { ok: false, code: 'NO_ACTIVE_RESET' };
+  }
+
+  if (
+    !record ||
+    record.email !== email ||
+    typeof record.salt !== 'string' ||
+    typeof record.codeHash !== 'string' ||
+    typeof record.expiresAt !== 'number'
+  ) {
+    return { ok: false, code: 'NO_ACTIVE_RESET' };
+  }
+
+  if (Date.now() > record.expiresAt) {
+    clearPendingPasswordReset();
+    return { ok: false, code: 'CODE_EXPIRED' };
+  }
+
+  if (record.attempts >= RESET_MAX_ATTEMPTS) {
+    clearPendingPasswordReset();
+    return { ok: false, code: 'TOO_MANY_ATTEMPTS' };
+  }
+
+  const candidateHash = await hashPasswordWithSalt(params.code.trim(), record.salt);
+  if (!timingSafeEqualHex(candidateHash, record.codeHash)) {
+    const nextAttempts = record.attempts + 1;
+    if (nextAttempts >= RESET_MAX_ATTEMPTS) {
+      clearPendingPasswordReset();
+      return { ok: false, code: 'TOO_MANY_ATTEMPTS' };
+    }
+    sessionStorage.setItem(
+      RESET_STORAGE_KEY,
+      JSON.stringify({ ...record, attempts: nextAttempts })
+    );
+    return {
+      ok: false,
+      code: 'INVALID_CODE',
+      attemptsRemaining: RESET_MAX_ATTEMPTS - nextAttempts,
+    };
+  }
+
+  const users = readRawUsers();
+  const idx = users.findIndex((u) => u.email.toLowerCase() === email);
+  if (idx === -1) {
+    clearPendingPasswordReset();
+    return { ok: false, code: 'NOT_FOUND' };
+  }
+
+  const nextSalt = generateSaltHex(16);
+  const nextHash = await hashPasswordWithSalt(params.newPassword, nextSalt);
+  const updated: StoredUserRecord = {
+    ...users[idx],
+    passwordSalt: nextSalt,
+    passwordHash: nextHash,
+    mustChangePassword: false,
+  };
+  const nextList = [...users];
+  nextList[idx] = updated;
+  writeRawUsers(nextList);
+  clearPendingPasswordReset();
+  return { ok: true, user: toSafeUserView(updated) };
 }
 
 export async function updateUserPassword(params: {
