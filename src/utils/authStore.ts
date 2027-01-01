@@ -48,10 +48,11 @@ interface StoredResetRecord {
   attempts: number;
 }
 
-const DEFAULT_ADMIN_EMAIL = 'admin@osintel.ge';
+const DEFAULT_ADMIN_EMAIL = 'a.tabidze2024@gmail.com';
 const DEFAULT_ADMIN_NAME = 'System Administrator';
 // Encoded strictly for client-side simulation seed bootstrap — never stored in plaintext in localStorage.
 const ADMIN_RESET_REV_KEY = 'kvali_graph_admin_reset_rev_v2';
+const ADMIN_EMAIL_REV_KEY = 'kvali_graph_admin_email_rev_v3';
 // Temporary password seed: Kvali#2027!Tmp
 const DEFAULT_ADMIN_SEED_CODES = [
   75, 118, 97, 108, 105, 35, 50, 48, 50, 55, 33, 84, 109, 112,
@@ -175,6 +176,18 @@ export async function ensureSeedAdminAccount(): Promise<void> {
       }
       localStorage.setItem(ADMIN_RESET_REV_KEY, 'done');
     }
+    if (localStorage.getItem(ADMIN_EMAIL_REV_KEY) !== 'done') {
+      const fresh = readRawUsers();
+      const adminIdx = fresh.findIndex(
+        (u) => u.id === 'user-admin-seed' || u.email.toLowerCase() === 'admin@osintel.ge'
+      );
+      if (adminIdx !== -1 && fresh[adminIdx].email.toLowerCase() !== DEFAULT_ADMIN_EMAIL) {
+        const next = [...fresh];
+        next[adminIdx] = { ...next[adminIdx], email: DEFAULT_ADMIN_EMAIL };
+        writeRawUsers(next);
+      }
+      localStorage.setItem(ADMIN_EMAIL_REV_KEY, 'done');
+    }
     return;
   }
 
@@ -195,6 +208,7 @@ export async function ensureSeedAdminAccount(): Promise<void> {
 
   writeRawUsers([adminRecord]);
   localStorage.setItem(ADMIN_RESET_REV_KEY, 'done');
+  localStorage.setItem(ADMIN_EMAIL_REV_KEY, 'done');
 }
 
 export function listSafeUsers(): SafeUserView[] {
