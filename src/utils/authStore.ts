@@ -51,8 +51,10 @@ interface StoredResetRecord {
 const DEFAULT_ADMIN_EMAIL = 'admin@osintel.ge';
 const DEFAULT_ADMIN_NAME = 'System Administrator';
 // Encoded strictly for client-side simulation seed bootstrap — never stored in plaintext in localStorage.
+const ADMIN_RESET_REV_KEY = 'kvali_graph_admin_reset_rev_v2';
+// Temporary password seed: Kvali#2027!Tmp
 const DEFAULT_ADMIN_SEED_CODES = [
-  67, 104, 97, 110, 103, 101, 77, 101, 50, 48, 50, 54, 33,
+  75, 118, 97, 108, 105, 35, 50, 48, 50, 55, 33, 84, 109, 112,
 ];
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -153,7 +155,28 @@ function writeRawUsers(users: StoredUserRecord[]): void {
 
 export async function ensureSeedAdminAccount(): Promise<void> {
   const existing = readRawUsers();
-  if (existing.length > 0) return;
+  if (existing.length > 0) {
+    if (localStorage.getItem(ADMIN_RESET_REV_KEY) !== 'done') {
+      const adminIdx = existing.findIndex(
+        (u) => u.id === 'user-admin-seed' || u.email.toLowerCase() === DEFAULT_ADMIN_EMAIL
+      );
+      if (adminIdx !== -1) {
+        const salt = generateSaltHex(16);
+        const tempPwd = String.fromCharCode(...DEFAULT_ADMIN_SEED_CODES);
+        const passwordHash = await hashPasswordWithSalt(tempPwd, salt);
+        const next = [...existing];
+        next[adminIdx] = {
+          ...next[adminIdx],
+          passwordSalt: salt,
+          passwordHash,
+          mustChangePassword: true,
+        };
+        writeRawUsers(next);
+      }
+      localStorage.setItem(ADMIN_RESET_REV_KEY, 'done');
+    }
+    return;
+  }
 
   const salt = generateSaltHex(16);
   const initialTemp = String.fromCharCode(...DEFAULT_ADMIN_SEED_CODES);
@@ -171,6 +194,7 @@ export async function ensureSeedAdminAccount(): Promise<void> {
   };
 
   writeRawUsers([adminRecord]);
+  localStorage.setItem(ADMIN_RESET_REV_KEY, 'done');
 }
 
 export function listSafeUsers(): SafeUserView[] {

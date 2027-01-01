@@ -40,6 +40,12 @@ import {
   type SafeUserView,
 } from './utils/authStore';
 import type { ApiExtractResult, ApiPivotResult } from './services/osintApi';
+import {
+  addUserSessionTime,
+  recordToolUsage,
+  recordUserLogin,
+  type ToolKey,
+} from './utils/analyticsStore';
 
 const STORAGE_PROJECTS_KEY = 'osintel_graph_cases_v1';
 const STORAGE_ACTIVE_ID_KEY = 'osintel_graph_active_id_v1';
@@ -159,6 +165,26 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_ACTIVE_ID_KEY, activeProject.id);
   }, [activeProject.id]);
+
+  // Track active time spent on the platform per authenticated user
+  useEffect(() => {
+    if (!session) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        addUserSessionTime(session.userId, 15);
+      }
+    }, 15_000);
+    return () => window.clearInterval(interval);
+  }, [session?.userId]);
+
+  const trackTool = useCallback(
+    (tool: ToolKey) => {
+      if (session?.userId) {
+        recordToolUsage(session.userId, tool);
+      }
+    },
+    [session?.userId]
+  );
 
   const lastHistoryPushRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
@@ -285,6 +311,7 @@ export default function App() {
 
   function handleAuthenticated(user: SafeUserView) {
     const nextSession = saveSession(user);
+    recordUserLogin(user);
     setSession(nextSession);
     setMustChangePassword(user.mustChangePassword);
     setShowChangePasswordModal(false);
@@ -625,9 +652,13 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
       <TopBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          trackTool(`tab:${tab}` as ToolKey);
+        }}
         onOpenAddEntity={() => {
           setConnectModalSourceNode(null);
+          trackTool('modal:add_entity');
           setShowAddEntityModal(true);
         }}
         lang={lang}
@@ -640,7 +671,10 @@ export default function App() {
         onDeleteProject={handleDeleteProject}
         session={session}
         onOpenAdminPanel={() => {
-          if (session.role === 'admin') setShowAdminPanelModal(true);
+          if (session.role === 'admin') {
+            trackTool('modal:admin');
+            setShowAdminPanelModal(true);
+          }
         }}
         onOpenChangePassword={() => setShowChangePasswordModal(true)}
         onLogout={handleLogout}
@@ -654,9 +688,18 @@ export default function App() {
         onUndo={handleUndo}
         onRedo={handleRedo}
         onRenameCase={(title) => handleRenameProject(activeProject.id, title)}
-        onOpenPasteText={() => setShowPasteTextModal(true)}
-        onOpenIntelReport={() => setShowReportModal(true)}
-        onOpenOpsec={() => setShowOpsecModal(true)}
+        onOpenPasteText={() => {
+          trackTool('modal:paste_text');
+          setShowPasteTextModal(true);
+        }}
+        onOpenIntelReport={() => {
+          trackTool('modal:report');
+          setShowReportModal(true);
+        }}
+        onOpenOpsec={() => {
+          trackTool('modal:opsec');
+          setShowOpsecModal(true);
+        }}
         onImportProject={(proj) => {
           setProjects((prev) => [proj, ...prev]);
           setActiveProjectId(proj.id);

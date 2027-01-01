@@ -10,6 +10,11 @@ import {
   Trash2,
   AlertTriangle,
   ShieldCheck,
+  BarChart3,
+  Clock,
+  Globe,
+  Activity,
+  Wrench,
 } from 'lucide-react';
 import type { Language } from '../../types/graph';
 import {
@@ -22,6 +27,13 @@ import {
   type SafeUserView,
   type UserRole,
 } from '../../utils/authStore';
+import {
+  formatDuration,
+  getAllUserAnalytics,
+  getGlobalToolUsage,
+  getTopToolForUser,
+  TOOL_LABELS,
+} from '../../utils/analyticsStore';
 
 interface AdminUsersModalProps {
   lang: Language;
@@ -32,6 +44,13 @@ interface AdminUsersModalProps {
 export function AdminUsersModal({ lang, session, onClose }: AdminUsersModalProps) {
   const ka = lang === 'ka';
   const [users, setUsers] = useState<SafeUserView[]>(() => listSafeUsers());
+  const [adminTab, setAdminTab] = useState<'users' | 'analytics'>('users');
+  const analyticsList = getAllUserAnalytics();
+  const globalTools = getGlobalToolUsage();
+  const totalLogins = analyticsList.reduce((sum, r) => sum + (r.loginCount || 0), 0);
+  const totalTimeSec = analyticsList.reduce((sum, r) => sum + (r.totalTimeSeconds || 0), 0);
+  const topGlobalTool = globalTools[0] || null;
+  const maxToolCount = topGlobalTool?.count || 1;
 
   // Add new user form
   const [fullName, setFullName] = useState('');
@@ -196,8 +215,187 @@ export function AdminUsersModal({ lang, session, onClose }: AdminUsersModalProps
           </button>
         </div>
 
+        {/* Admin Modal Tabs */}
+        <div className="px-6 pt-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAdminTab('users')}
+            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
+              adminTab === 'users'
+                ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>{ka ? 'მომხმარებლები' : 'Users'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminTab('analytics')}
+            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 ${
+              adminTab === 'analytics'
+                ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>{ka ? 'ანალიტიკა' : 'Analytics'}</span>
+          </button>
+        </div>
+
         {/* Scrollable Content */}
         <div className="p-6 overflow-y-auto space-y-6">
+          {adminTab === 'analytics' ? (
+            <div className="space-y-6">
+              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1120] text-[11px] text-slate-600 dark:text-slate-400">
+                {ka
+                  ? 'ანალიტიკა გროვდება ლოკალურად ამ ბრაუზერში (localStorage). რეალურ დროში ცენტრალიზებული სტატისტიკისთვის საჭიროა backend ბაზა.'
+                  : 'Analytics are collected locally in this browser (localStorage). Connect a backend database for centralized cross-device tracking.'}
+              </div>
+
+              {/* KPI Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1120] space-y-1">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-cyan-500" />
+                    <span>{ka ? 'მომხმარებლები' : 'Total Users'}</span>
+                  </div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-white font-mono">
+                    {users.length}
+                  </div>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1120] space-y-1">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>{ka ? 'სულ შესვლა' : 'Total Logins'}</span>
+                  </div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-white font-mono">
+                    {totalLogins}
+                  </div>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1120] space-y-1">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-amber-500" />
+                    <span>{ka ? 'ჯამური დრო' : 'Total Time'}</span>
+                  </div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-white font-mono">
+                    {formatDuration(totalTimeSec, lang)}
+                  </div>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1120] space-y-1">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>{ka ? 'ტოპ ინსტრუმენტი' : 'Top Tool'}</span>
+                  </div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {topGlobalTool
+                      ? `${TOOL_LABELS[topGlobalTool.key]?.[lang] || topGlobalTool.key} (${topGlobalTool.count})`
+                      : ka
+                      ? 'ჯერ არაა'
+                      : 'None yet'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Most Used Tools Bar Chart */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-3">
+                <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Wrench className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>{ka ? 'ყველაზე ხშირად გამოყენებული ინსტრუმენტები' : 'Most Used Tools'}</span>
+                </h3>
+                {globalTools.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    {ka ? 'ჯერ ინსტრუმენტების გამოყენება არ დაფიქსირებულა.' : 'No tool usage recorded yet.'}
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {globalTools.map((t) => {
+                      const pct = Math.max(4, Math.round((t.count / maxToolCount) * 100));
+                      return (
+                        <div key={t.key} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-700 dark:text-slate-300">
+                              {TOOL_LABELS[t.key]?.[lang] || t.key}
+                            </span>
+                            <span className="font-mono text-slate-500 dark:text-slate-400">
+                              {t.count}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-cyan-500 transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Per-User Analytics Table */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 dark:bg-[#0B1120] border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <Globe className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>{ka ? 'მომხმარებლების აქტივობის დეტალები' : 'User Activity Details'}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50/70 dark:bg-[#0B1120]/60 text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                      <tr>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'მომხმარებელი' : 'User'}</th>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'ელფოსტა' : 'Email'}</th>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'ბოლო შესვლა' : 'Last Login'}</th>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'შესვლები' : 'Logins'}</th>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'საიდან შემოვიდა' : 'Source / Device'}</th>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'დრო საიტზე' : 'Time Spent'}</th>
+                        <th className="px-3 py-2.5 font-medium">{ka ? 'ტოპ ინსტრუმენტი' : 'Top Tool'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {users.map((u) => {
+                        const rec = analyticsList.find((a) => a.userId === u.id);
+                        const top = rec ? getTopToolForUser(rec) : null;
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/35">
+                            <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                              <div>{u.fullName}</div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {u.authProvider === 'google' ? 'Google' : 'Local'} · {u.role}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {u.email}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {rec?.lastLoginAt ? formatDate(rec.lastLoginAt) : '—'}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-slate-700 dark:text-slate-200">
+                              {rec?.loginCount || 0}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              <div>{rec?.lastSource || '—'}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {rec ? `${rec.lastDevice} · ${rec.lastTimezone}` : ''}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {formatDuration(rec?.totalTimeSeconds || 0, lang)}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {top ? `${TOOL_LABELS[top.key]?.[lang] || top.key} (${top.count})` : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {errorMsg && (
             <div
               role="alert"
@@ -484,6 +682,8 @@ export function AdminUsersModal({ lang, session, onClose }: AdminUsersModalProps
               </table>
             </div>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>
