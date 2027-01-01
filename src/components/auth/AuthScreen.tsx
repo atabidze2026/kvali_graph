@@ -82,6 +82,7 @@ export function AuthScreen({
   const [resetStep, setResetStep] = useState<'request' | 'verify'>('request');
   const [resetEmail, setResetEmail] = useState('');
   const [resetIssuedCode, setResetIssuedCode] = useState<string | null>(null);
+  const [resetEmailSent, setResetEmailSent] = useState(false);
   const [resetIsGoogle, setResetIsGoogle] = useState(false);
   const [resetCopied, setResetCopied] = useState(false);
   const [resetCodeInput, setResetCodeInput] = useState('');
@@ -101,6 +102,7 @@ export function AuthScreen({
     setResetStep('request');
     setResetEmail(loginEmail);
     setResetIssuedCode(null);
+    setResetEmailSent(false);
     setResetIsGoogle(false);
     setResetCopied(false);
     setResetCodeInput('');
@@ -114,6 +116,7 @@ export function AuthScreen({
     setErrorMsg(null);
     setSuccessMsg(notice || null);
     setResetIssuedCode(null);
+    setResetEmailSent(false);
     setResetCopied(false);
     setResetCodeInput('');
     setResetNewPassword('');
@@ -266,12 +269,37 @@ export function AuthScreen({
         return;
       }
       setResetEmail(res.email);
-      setResetIssuedCode(res.codeOnce);
       setResetIsGoogle(res.isGoogleAccount);
       setResetCopied(false);
       setResetCodeInput('');
       setResetNewPassword('');
       setResetConfirmPassword('');
+
+      let sentViaEmail = false;
+      try {
+        const mailRes = await fetch('/api/send-reset-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: res.email,
+            code: res.codeOnce,
+            lang,
+          }),
+        });
+        if (mailRes.ok) {
+          sentViaEmail = true;
+        }
+      } catch {
+        // Fallback to local-first code display if serverless email endpoint is unavailable
+      }
+
+      if (sentViaEmail) {
+        setResetEmailSent(true);
+        setResetIssuedCode(null);
+      } else {
+        setResetEmailSent(false);
+        setResetIssuedCode(res.codeOnce);
+      }
       setResetStep('verify');
     } finally {
       setSubmitting(false);
@@ -591,7 +619,16 @@ export function AuthScreen({
               </form>
             ) : (
               <form onSubmit={handleResetConfirmSubmit} className="space-y-4">
-                {resetIssuedCode && (
+                {resetEmailSent ? (
+                  <div className="p-3 rounded-xl border border-emerald-500/40 bg-emerald-950/35 text-xs text-emerald-200 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
+                    <span>
+                      {ka
+                        ? `6-ნიშნა აღდგენის კოდი გაიგზავნა ელფოსტაზე: ${resetEmail}. შეამოწმეთ Inbox და Spam საქაღალდე (მოქმედებს 10 წუთის განმავლობაში).`
+                        : `A 6-digit recovery code was sent to ${resetEmail}. Check your inbox and spam folder (valid for 10 minutes).`}
+                    </span>
+                  </div>
+                ) : resetIssuedCode && (
                   <div className="p-3 rounded-xl border border-cyan-500/35 bg-cyan-950/30 space-y-2">
                     <div className="text-[11px] text-cyan-200 leading-relaxed">
                       {ka
