@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import {
   X,
   Users,
@@ -28,11 +28,14 @@ import {
   type UserRole,
 } from '../../utils/authStore';
 import {
+  fetchRemoteUserAnalytics,
   formatDuration,
   getAllUserAnalytics,
   getGlobalToolUsage,
   getTopToolForUser,
   TOOL_LABELS,
+  type ToolKey,
+  type UserAnalyticsRecord,
 } from '../../utils/analyticsStore';
 
 interface AdminUsersModalProps {
@@ -45,8 +48,41 @@ export function AdminUsersModal({ lang, session, onClose }: AdminUsersModalProps
   const ka = lang === 'ka';
   const [users, setUsers] = useState<SafeUserView[]>(() => listSafeUsers());
   const [adminTab, setAdminTab] = useState<'users' | 'analytics'>('users');
-  const analyticsList = getAllUserAnalytics();
-  const globalTools = getGlobalToolUsage();
+  const [remoteAnalytics, setRemoteAnalytics] = useState<UserAnalyticsRecord[] | null>(null);
+  const [dbLive, setDbLive] = useState(false);
+
+  useEffect(() => {
+    if (adminTab !== 'analytics') return;
+    let active = true;
+    fetchRemoteUserAnalytics().then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setRemoteAnalytics(res.records);
+        setDbLive(true);
+      } else {
+        setDbLive(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [adminTab]);
+
+  const analyticsList = remoteAnalytics ?? getAllUserAnalytics();
+  const globalTools = remoteAnalytics
+    ? Object.entries(
+        remoteAnalytics.reduce<Partial<Record<ToolKey, number>>>((acc, rec) => {
+          for (const [k, v] of Object.entries(rec.toolUsage || {})) {
+            const tk = k as ToolKey;
+            acc[tk] = (acc[tk] || 0) + (v || 0);
+          }
+          return acc;
+        }, {})
+      )
+        .map(([key, count]) => ({ key: key as ToolKey, count: count || 0 }))
+        .filter((i) => i.count > 0)
+        .sort((a, b) => b.count - a.count)
+    : getGlobalToolUsage();
   const totalLogins = analyticsList.reduce((sum, r) => sum + (r.loginCount || 0), 0);
   const totalTimeSec = analyticsList.reduce((sum, r) => sum + (r.totalTimeSeconds || 0), 0);
   const topGlobalTool = globalTools[0] || null;
@@ -247,10 +283,22 @@ export function AdminUsersModal({ lang, session, onClose }: AdminUsersModalProps
         <div className="p-6 overflow-y-auto space-y-6">
           {adminTab === 'analytics' ? (
             <div className="space-y-6">
-              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1120] text-[11px] text-slate-600 dark:text-slate-400">
-                {ka
-                  ? 'ანალიტიკა გროვდება ლოკალურად ამ ბრაუზერში (localStorage). რეალურ დროში ცენტრალიზებული სტატისტიკისთვის საჭიროა backend ბაზა.'
-                  : 'Analytics are collected locally in this browser (localStorage). Connect a backend database for centralized cross-device tracking.'}
+              <div
+                className={`p-3 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                  dbLive
+                    ? 'border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-200'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1120] text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <span>
+                  {dbLive
+                    ? ka
+                      ? '● Backend DB (Supabase) დაკავშირებულია — ანალიტიკა გროვდება ცენტრალიზებულად ყველა მომხმარებლისა და მოწყობილობისგან.'
+                      : '● Backend DB (Supabase) connected — analytics are collected centrally across all users and devices.'
+                    : ka
+                    ? 'ლოკალური რეჟიმი (localStorage). ცენტრალიზებული ბაზისთვის დაამატეთ SUPABASE_URL და SUPABASE_SERVICE_ROLE_KEY Vercel-ში.'
+                    : 'Local mode (localStorage). Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel for centralized DB analytics.'}
+                </span>
               </div>
 
               {/* KPI Cards */}

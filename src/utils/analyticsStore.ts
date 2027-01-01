@@ -132,6 +132,42 @@ export function recordUserLogin(user: SafeUserView): void {
   };
 
   writeStore(store);
+  void postAnalyticsEvent({
+    action: 'login',
+    ...store[user.id],
+  });
+}
+
+async function postAnalyticsEvent(payload: Record<string, unknown>): Promise<void> {
+  try {
+    await fetch('/api/analytics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-blocking fallback when backend DB is not configured
+  }
+}
+
+export async function fetchRemoteUserAnalytics(): Promise<{
+  ok: boolean;
+  records: UserAnalyticsRecord[];
+}> {
+  try {
+    const res = await fetch('/api/analytics');
+    if (!res.ok) return { ok: false, records: [] };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      records?: UserAnalyticsRecord[];
+    };
+    if (!data.ok || !Array.isArray(data.records)) {
+      return { ok: false, records: [] };
+    }
+    return { ok: true, records: data.records };
+  } catch {
+    return { ok: false, records: [] };
+  }
 }
 
 export function addUserSessionTime(userId: string, seconds: number): void {
@@ -141,6 +177,7 @@ export function addUserSessionTime(userId: string, seconds: number): void {
   if (!rec) return;
   rec.totalTimeSeconds = (rec.totalTimeSeconds || 0) + seconds;
   writeStore(store);
+  void postAnalyticsEvent({ action: 'heartbeat', userId, seconds });
 }
 
 export function recordToolUsage(userId: string, tool: ToolKey): void {
@@ -151,6 +188,7 @@ export function recordToolUsage(userId: string, tool: ToolKey): void {
   rec.toolUsage = rec.toolUsage || {};
   rec.toolUsage[tool] = (rec.toolUsage[tool] || 0) + 1;
   writeStore(store);
+  void postAnalyticsEvent({ action: 'tool', userId, tool });
 }
 
 export function getAllUserAnalytics(): UserAnalyticsRecord[] {
